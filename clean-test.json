@@ -1,0 +1,10 @@
+{
+  "id": "clean-restart-test",
+  "data": {
+    "action": "post-reset-test",
+    "timestamp": "2025-08-07T11:00:00Z",
+    "testDescription": "Testing after consumer reset"
+  },
+  "source": "reset-test",
+  "eventType": "reset-verification"
+}

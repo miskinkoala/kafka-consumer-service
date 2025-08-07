@@ -1,0 +1,131 @@
+package com.example.kafka_service.config;
+
+import com.example.kafka_service.model.KafkaMessage;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.annotation.EnableKafka;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.*;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
+import org.springframework.kafka.support.serializer.JsonDeserializer;
+import org.springframework.util.backoff.FixedBackOff;
+
+import java.util.HashMap;
+import java.util.Map;
+
+@Configuration
+@EnableKafka
+@Slf4j
+public class KafkaConsumerConfig {
+
+    @Value("${spring.kafka.bootstrap-servers}")
+    private String bootstrapServers;
+
+    @Value("${spring.kafka.consumer.group-id}")
+    private String groupId;
+
+    @Value("${app.kafka.dead-letter-topic:data-events-dlt}")
+    private String deadLetterTopic;
+
+    @Bean
+    public ConsumerFactory<String, KafkaMessage> consumerFactory() {
+        Map<String, Object> config = new HashMap<>();
+
+        // Temel Kafka ayarları
+        config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        config.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
+        config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+
+        // 🎯 ANAHTAR: ErrorHandlingDeserializer kullan
+        config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
+                ErrorHandlingDeserializer.class);
+        config.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
+                ErrorHandlingDeserializer.class);
+
+        // Gerçek deserializer'ları delegate et
+        config.put(ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS,
+                StringDeserializer.class);
+        config.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS,
+                JsonDeserializer.class);
+
+        // JSON deserializer için güvenlik ayarları
+        config.put(JsonDeserializer.VALUE_DEFAULT_TYPE,
+                "com.example.kafka_service.model.KafkaMessage");
+        config.put(JsonDeserializer.TRUSTED_PACKAGES,
+                "com.example.kafka_service.model");
+        config.put(JsonDeserializer.USE_TYPE_INFO_HEADERS, false);
+        config.put(JsonDeserializer.TYPE_MAPPINGS,
+                "kafkaMessage:com.example.kafka_service.model.KafkaMessage");
+
+        // Timeout ayarları
+        config.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, 300000);
+        config.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 30000);
+        config.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, 40000);
+
+        return new DefaultKafkaConsumerFactory<>(config);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, KafkaMessage>
+    kafkaListenerContainerFactory() {
+
+        ConcurrentKafkaListenerContainerFactory<String, KafkaMessage> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+
+        factory.setConsumerFactory(consumerFactory());
+        factory.setCommonErrorHandler(kafkaErrorHandler());
+
+        // Concurrency ayarı
+        factory.setConcurrency(3);
+
+        return factory;
+    }
+
+    @Bean
+    public DefaultErrorHandler kafkaErrorHandler() {
+        // Dead Letter Topic için recoverer
+        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
+                kafkaTemplate(),
+                (record, exception) -> {
+                    log.error("🚨 Sending message to Dead Letter Topic: {}", deadLetterTopic);
+                    return new TopicPartition(deadLetterTopic, 0);
+                }
+        );
+
+        // Error handler with retry logic
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler(
+                recoverer,
+                new FixedBackOff(1000L, 3L) // 1 saniye bekle, 3 kez dene
+        );
+
+        // Custom error handling logic
+        errorHandler.setRetryListeners((record, ex, deliveryAttempt) -> {
+            log.warn("🔄 Retry attempt {} for record: topic={}, partition={}, offset={}",
+                    deliveryAttempt, record.topic(), record.partition(), record.offset());
+        });
+
+        return errorHandler;
+    }
+
+    @Bean
+    public KafkaTemplate<String, Object> kafkaTemplate() {
+        return new KafkaTemplate<>(producerFactory());
+    }
+
+    @Bean
+    public ProducerFactory<String, Object> producerFactory() {
+        Map<String, Object> config = new HashMap<>();
+        config.put("bootstrap.servers", bootstrapServers);
+        config.put("key.serializer", "org.apache.kafka.common.serialization.StringSerializer");
+        config.put("value.serializer", "org.springframework.kafka.support.serializer.JsonSerializer");
+        return new DefaultKafkaProducerFactory<>(config);
+    }
+}

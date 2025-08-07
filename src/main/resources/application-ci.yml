@@ -1,0 +1,42 @@
+# application-ci.yml - CI/CD environment configuration
+spring:
+  datasource:
+    # Testcontainers will override these automatically
+    url: jdbc:postgresql://localhost:5432/testdb
+    username: test
+    password: test
+
+  kafka:
+    consumer:
+      properties:
+        max.poll.interval.ms: 60000
+        session.timeout.ms: 10000
+      group-id: ci-test-group
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+
+app:
+  database:
+    batch-size: 1  # Force immediate persistence for tests
+  kafka:
+    consumer:
+      concurrency: 1  # Single thread for deterministic tests
+
+logging:
+  level:
+    com.example.kafka_service: INFO
+    org.springframework.kafka: WARN
+    org.testcontainers: INFO
+
+# Enable actuator endpoints for health checks
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always

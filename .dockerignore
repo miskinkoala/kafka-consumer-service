@@ -1,0 +1,22 @@
+# Create .dockerignore file
+cat > .dockerignore << 'EOF'
+target/
+.git/
+.idea/
+*.iml
+.mvn/wrapper/maven-wrapper.jar
+.gitignore
+README.md
+docker-compose*.yml
+.github/
+
+# IDE files
+.vscode/
+.settings/
+.classpath
+.project
+
+# Logs and temporary files
+*.log
+.DS_Store
+EOF

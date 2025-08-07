@@ -1,0 +1,185 @@
+-health check
+
+
+
+-build
+
+
+#### containers status
+# Make sure your docker-compose is running
+docker-compose up -d
+
+
+# Verify all services are healthy
+docker-compose ps
+
+
+
+
+####################send message to kafka
+
+# Send a test message to your data-events topic
+docker exec kafka-service-kafka-1 kafka-console-producer --bootstrap-server localhost:29092 --topic data-events << 'EOF'
+{
+  "id": "cli-test-001",
+  "data": {
+    "userId": "user123",
+    "action": "purchase",
+    "amount": 99.99,
+    "timestamp": "2025-08-03T14:30:00Z",
+    "metadata": {
+      "ip": "192.168.1.100",
+      "device": "mobile",
+      "sessionId": "sess_abc123"
+    }
+  },
+  "source": "e-commerce-service",
+  "eventType": "purchase-completed"
+}
+EOF
+
+
+#################db sceheme
+
+docker exec -it kafka-service-postgres-1 psql -U kafkauser -d kafkaservice -c "\d data_records"
+
+
+
+#################test integration
+
+
+# Clean and run all tests
+./mvnw clean test -Dspring.profiles.active=test
+
+# Run integration tests specifically
+./mvnw test -Dtest=KafkaIntegrationTest -Dspring.profiles.active=test
+
+
+# Run all tests
+./mvnw test -Dspring.profiles.active=test
+
+# run just the specific test class
+./mvnw test -Dtest=KafkaServiceApplicationTests -Dspring.profiles.active=test
+
+
+-write data to db
+
+docker exec -it kafka-service-kafka-1 kafka-console-producer --topic data-events --bootstrap-server localhost:9092
+{"messageId":"test-1","data":{"test":"value"},"source":"manual","eventType":"TEST"}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#######################diagnostic###
+
+
+
+#!/bin/bash
+echo "🔍 Diagnosing Kafka-to-Database processing..."
+
+echo "1. Checking service health..."
+curl -s http://localhost:8080/actuator/health | jq '.status'
+
+echo "2. Checking topics..."
+docker exec kafka-service-kafka-1 kafka-topics --bootstrap-server localhost:29092 --list
+
+echo "3. Checking consumer group..."
+docker exec kafka-service-kafka-1 kafka-consumer-groups --bootstrap-server localhost:29092 --list
+
+echo "4. Checking database..."
+DB_COUNT=$(docker exec kafka-service-postgres-1 psql -U kafkauser -d kafkaservice -t -c "SELECT COUNT(*) FROM data_records;" | xargs)
+echo "Current DB record count: $DB_COUNT"
+
+echo "5. Sending test message..."
+echo '{"id":"diag-test","data":{"test":true},"source":"diagnostic","eventType":"test"}' | \
+docker exec -i kafka-service-kafka-1 kafka-console-producer --bootstrap-server localhost:29092 --topic data-events
+
+echo "6. Waiting for processing..."
+sleep 10
+
+NEW_DB_COUNT=$(docker exec kafka-service-postgres-1 psql -U kafkauser -d kafkaservice -t -c "SELECT COUNT(*) FROM data_records;" | xargs)
+echo "New DB record count: $NEW_DB_COUNT"
+
+if [ $NEW_DB_COUNT -gt $DB_COUNT ]; then
+    echo "✅ SUCCESS: Message processing is working!"
+else
+    echo "❌ ISSUE: Messages not being processed to database"
+    echo "Checking application logs for errors..."
+    docker-compose logs app | tail -10
+fi
+
+
+
+
+
+
+
+
+
+
+#####################
+
+
+# Check if your consumer is properly registered
+docker exec kafka-service-kafka-1 kafka-consumer-groups \
+  --bootstrap-server localhost:29092 \
+  --describe \
+  --group kafka-service-group
+
+
+
+
+# Check if your consumer is properly registered
+docker exec kafka-service-kafka-1 kafka-consumer-groups \
+  --bootstrap-server localhost:29092 \
+  --describe \
+  --group kafka-service-group
+
+
+
+
+
+
+
+# Nuclear option: Remove ALL Docker data including volumes
+docker-compose down -v
+docker system prune -a -f
+docker volume prune -f
+
+# This removes:
+# - All containers
+# - All networks
+# - All volumes (including Kafka log segments)
+# - All images
+# - All build cache
+
+
+
+
+
+
+
+# Run your application (uses application.yml by default)
+mvn spring-boot:run
+
+
+
+
+

@@ -1,0 +1,67 @@
+# Test-specific configuration
+app:
+  database:
+    batch-size: 1  # Force immediate persistence for tests
+  kafka:
+    consumer:
+      enabled: true
+      concurrency: 1  # Test için tek thread
+    topic: data-events
+    dead-letter-topic: data-events-dlt
+
+# Test database configuration
+spring:
+  datasource:
+    # Testcontainers will override these automatically
+    url: jdbc:postgresql://localhost:5432/testdb
+    username: test
+    password: test
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop  # Clean database for each test
+    show-sql: true
+
+  kafka:
+    consumer:
+      group-id: kafka-service-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false  # 🎯 Manual commit for better control
+      # 🎯 ErrorHandlingDeserializer configuration
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        # 🎯 Delegate deserializer'lar
+        spring.deserializer.key.delegate.class: org.apache.kafka.common.serialization.StringDeserializer
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        # 🎯 JSON deserializer güvenlik ayarları
+        spring.json.value.default.type: com.example.kafka_service.model.KafkaMessage
+        spring.json.trusted.packages: "com.example.kafka_service.model"
+        spring.json.use.type.info.headers: false
+        # 🎯 Test için kısa timeout'lar
+        max.poll.interval.ms: 60000
+        session.timeout.ms: 10000
+        request.timeout.ms: 15000
+        heartbeat.interval.ms: 3000
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # 🎯 Producer için test ayarları
+      properties:
+        acks: all
+        retries: 3
+        batch.size: 1
+        linger.ms: 0
+
+# Enhanced logging for tests
+logging:
+  level:
+    com.example.kafka_service: DEBUG
+    org.springframework.kafka: INFO
+    org.hibernate.SQL: DEBUG
+    org.apache.kafka: WARN
+    # 🎯 Deserialization error'ları için detaylı logging
+    org.springframework.kafka.support.serializer.ErrorHandlingDeserializer: DEBUG
+    org.springframework.kafka.support.serializer.JsonDeserializer: DEBUG
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
